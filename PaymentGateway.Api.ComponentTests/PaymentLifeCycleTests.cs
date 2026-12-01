@@ -16,6 +16,8 @@ using PaymentGateway.Api.Models.Enums;
 using PaymentGateway.Api.Models.Requests;
 using PaymentGateway.Api.Models.Responses;
 
+using Xunit;
+
 namespace PaymentGateway.Api.Tests.Integration;
 
 public class PaymentLifecycleTests : IDisposable
@@ -136,8 +138,11 @@ public class PaymentLifecycleTests : IDisposable
         _bankClientMock.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task Returns502WhenBankCommunicationFails()
+    [Theory]
+    [InlineData(BankFailureReason.CommunicationFailure)]
+    [InlineData(BankFailureReason.InvalidResponse)]
+    public async Task Returns502WhenBankCommunicationFails(
+        BankFailureReason failureReason)
     {
         // Arrange
         var request = CreateValidPaymentRequest();
@@ -147,7 +152,7 @@ public class PaymentLifecycleTests : IDisposable
                 It.IsAny<BankPaymentRequest>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BankException(
-                BankFailureReason.CommunicationFailure,
+                failureReason,
                 "Bank communication failed."));
 
         // Act
