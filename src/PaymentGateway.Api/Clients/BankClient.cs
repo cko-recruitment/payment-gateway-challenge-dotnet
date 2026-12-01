@@ -33,26 +33,30 @@ public class BankClient : IBankClient
             return await response.Content
                 .ReadFromJsonAsync<BankPaymentResponse>(
                     cancellationToken: cancellationToken)
-                ?? throw new BankCommunicationException(
-                    "Empty response from acquiring bank.");
+                ?? throw new BankException(
+                    BankFailureReason.InvalidResponse,
+                    "Acquiring bank returned an empty response.");
         }
         catch (OperationCanceledException exception)
             when (!cancellationToken.IsCancellationRequested)
         {
-            throw new BankTimeoutException(
+            throw new BankException(
+                BankFailureReason.Timeout,
                 "Acquiring bank request timed out.",
                 exception);
         }
         catch (HttpRequestException exception)
         {
-            throw new BankCommunicationException(
+            throw new BankException(
+                BankFailureReason.CommunicationFailure,
                 "Failed to communicate with acquiring bank.",
                 exception);
         }
         catch (JsonException exception)
         {
-            throw new BankCommunicationException(
-                "Invalid response from acquiring bank.",
+            throw new BankException(
+                BankFailureReason.InvalidResponse,
+                "Acquiring bank returned an invalid response.",
                 exception);
         }
     }
