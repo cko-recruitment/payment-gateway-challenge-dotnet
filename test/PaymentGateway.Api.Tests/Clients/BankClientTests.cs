@@ -10,6 +10,8 @@ using PaymentGateway.Api.Exceptions;
 using PaymentGateway.Api.Models.Bank;
 using PaymentGateway.Api.Models.Enums;
 
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace PaymentGateway.Api.UnitTests.Clients;
 
 public class BankClientTests : IDisposable
@@ -32,7 +34,9 @@ public class BankClientTests : IDisposable
             BaseAddress = new Uri("http://localhost:8080/")
         };
 
-        _bankClient = new BankClient(_httpClient);
+        _bankClient = new BankClient(
+            _httpClient,
+            NullLogger<BankClient>.Instance);
     }
 
     [Fact]
