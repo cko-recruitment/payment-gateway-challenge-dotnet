@@ -17,8 +17,6 @@ The gateway acts as an intermediary between a merchant and an acquiring bank, pr
 
 The implementation focuses on separation of responsibilities, maintainability, reliability and testability, whilst keeping the solution proportionate to the assessment requirements.
 
-Original assessment: https://github.com/cko-recruitment/
-
 ## Getting Started
 
 ### Prerequisites
