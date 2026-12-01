@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Timers;
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,8 +15,6 @@ using PaymentGateway.Api.Models.Bank;
 using PaymentGateway.Api.Models.Enums;
 using PaymentGateway.Api.Models.Requests;
 using PaymentGateway.Api.Models.Responses;
-
-using Xunit;
 
 namespace PaymentGateway.Api.Tests.Integration;
 
@@ -149,7 +146,8 @@ public class PaymentLifecycleTests : IDisposable
             .Setup(client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new BankCommunicationException(
+            .ThrowsAsync(new BankException(
+                BankFailureReason.CommunicationFailure,
                 "Bank communication failed."));
 
         // Act
@@ -185,7 +183,8 @@ public class PaymentLifecycleTests : IDisposable
             .Setup(client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
                 It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new BankTimeoutException(
+            .ThrowsAsync(new BankException(
+                BankFailureReason.Timeout,
                 "Bank request timed out."));
 
         // Act
