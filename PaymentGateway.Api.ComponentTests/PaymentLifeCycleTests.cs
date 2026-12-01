@@ -1,5 +1,7 @@
+
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -22,6 +24,8 @@ namespace PaymentGateway.Api.Tests.Integration;
 
 public class PaymentLifecycleTests : IDisposable
 {
+    #region Setup
+
     private readonly Mock<IBankClient> _bankClientMock;
     private readonly WebApplicationFactory<PaymentsController> _factory;
     private readonly HttpClient _client;
@@ -41,6 +45,10 @@ public class PaymentLifecycleTests : IDisposable
 
         _client = _factory.CreateClient();
     }
+
+    #endregion
+
+    #region Payment Lifecycle Tests
 
     [Theory]
     [InlineData(true, PaymentStatus.Authorized)]
@@ -108,6 +116,25 @@ public class PaymentLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task Returns404WhenPaymentDoesNotExist()
+    {
+        // Act
+        var response = await _client.GetAsync(
+            $"/api/Payments/{Guid.NewGuid()}");
+
+        // Assert
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            response.StatusCode);
+
+        _bankClientMock.VerifyNoOtherCalls();
+    }
+
+    #endregion
+
+    #region Validation Tests
+
+    [Fact]
     public async Task RejectsInvalidPaymentWithoutContactingBank()
     {
         // Arrange
@@ -138,6 +165,10 @@ public class PaymentLifecycleTests : IDisposable
         _bankClientMock.VerifyNoOtherCalls();
     }
 
+    #endregion
+
+    #region Bank Failure Tests
+
     [Theory]
     [InlineData(BankFailureReason.CommunicationFailure)]
     [InlineData(BankFailureReason.InvalidResponse)]
@@ -147,13 +178,16 @@ public class PaymentLifecycleTests : IDisposable
         // Arrange
         var request = CreateValidPaymentRequest();
 
+        const string internalError =
+            "Internal bank communication failure details.";
+
         _bankClientMock
             .Setup(client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BankException(
                 failureReason,
-                "Bank communication failed."));
+                internalError));
 
         // Act
         var response = await _client.PostAsJsonAsync(
@@ -171,6 +205,11 @@ public class PaymentLifecycleTests : IDisposable
         Assert.NotNull(problem);
         Assert.Equal(502, problem.Status);
 
+        var responseBody = await response.Content
+            .ReadAsStringAsync();
+
+        Assert.DoesNotContain(internalError, responseBody);
+
         _bankClientMock.Verify(
             client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
@@ -184,13 +223,16 @@ public class PaymentLifecycleTests : IDisposable
         // Arrange
         var request = CreateValidPaymentRequest();
 
+        const string internalError =
+            "Internal bank timeout details.";
+
         _bankClientMock
             .Setup(client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BankException(
                 BankFailureReason.Timeout,
-                "Bank request timed out."));
+                internalError));
 
         // Act
         var response = await _client.PostAsJsonAsync(
@@ -208,6 +250,11 @@ public class PaymentLifecycleTests : IDisposable
         Assert.NotNull(problem);
         Assert.Equal(504, problem.Status);
 
+        var responseBody = await response.Content
+            .ReadAsStringAsync();
+
+        Assert.DoesNotContain(internalError, responseBody);
+
         _bankClientMock.Verify(
             client => client.ProcessPaymentAsync(
                 It.IsAny<BankPaymentRequest>(),
@@ -215,20 +262,63 @@ public class PaymentLifecycleTests : IDisposable
             Times.Once);
     }
 
-    [Fact]
-    public async Task Returns404WhenPaymentDoesNotExist()
+    #endregion
+
+    #region Security and Sensitive Data Tests
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DoesNotExposeSensitiveCardData(
+        bool authorized)
     {
-        // Act
-        var response = await _client.GetAsync(
-            $"/api/Payments/{Guid.NewGuid()}");
+        // Arrange
+        var request = CreateValidPaymentRequest();
 
-        // Assert
+        SetupBankResponse(authorized);
+
+        // Act - Submit payment
+        var postResponse = await _client.PostAsJsonAsync(
+            "/api/Payments",
+            request);
+
+        // Assert - POST response contains no sensitive card data
         Assert.Equal(
-            HttpStatusCode.NotFound,
-            response.StatusCode);
+            HttpStatusCode.OK,
+            postResponse.StatusCode);
 
-        _bankClientMock.VerifyNoOtherCalls();
+        var postResponseBody = await postResponse.Content
+            .ReadAsStringAsync();
+
+        AssertNoSensitiveCardData(
+            postResponseBody,
+            request.CardNumber);
+
+        var payment = await postResponse.Content
+            .ReadFromJsonAsync<PostPaymentResponse>();
+
+        Assert.NotNull(payment);
+
+        // Act - Retrieve persisted payment
+        var getResponse = await _client.GetAsync(
+            $"/api/Payments/{payment.Id}");
+
+        // Assert - GET response contains no sensitive card data
+        Assert.Equal(
+            HttpStatusCode.OK,
+            getResponse.StatusCode);
+
+        var getResponseBody = await getResponse.Content
+            .ReadAsStringAsync();
+
+        AssertNoSensitiveCardData(
+            getResponseBody,
+            request.CardNumber);
     }
+
+    #endregion
+
+    #region Test Helpers
 
     private void SetupBankResponse(bool authorized)
     {
@@ -258,9 +348,32 @@ public class PaymentLifecycleTests : IDisposable
         };
     }
 
+    private static void AssertNoSensitiveCardData(
+        string responseBody,
+        string cardNumber)
+    {
+        using var document = JsonDocument.Parse(responseBody);
+
+        var response = document.RootElement;
+
+        Assert.False(
+            response.TryGetProperty("cardNumber", out _));
+
+        Assert.False(
+            response.TryGetProperty("cvv", out _));
+
+        Assert.DoesNotContain(cardNumber, responseBody);
+
+        Assert.Equal(
+            int.Parse(cardNumber[^4..]),
+            response.GetProperty("cardNumberLastFour").GetInt32());
+    }
+
     public void Dispose()
     {
         _client.Dispose();
         _factory.Dispose();
     }
+
+    #endregion
 }
