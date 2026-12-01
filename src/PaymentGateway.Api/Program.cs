@@ -5,10 +5,8 @@ using PaymentGateway.Api.Validation;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-
 builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerDocumentation();
 
 builder.Services.AddSingleton<PaymentsRepository>();
 builder.Services.AddScoped<PaymentService>();

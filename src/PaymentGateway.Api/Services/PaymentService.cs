@@ -39,20 +39,14 @@ public class PaymentService
 
         if (validationErrors.Count > 0)
         {
-            _logger.LogInformation(
-                "Payment rejected with {ValidationErrorCount} validation errors",
-                validationErrors.Count);
+            _logger.LogInformation( "Payment rejected with {ValidationErrorCount} validation errors", validationErrors.Count);
 
             throw new PaymentValidationException(validationErrors);
         }
 
         var paymentId = Guid.NewGuid();
 
-        using var scope = _logger.BeginScope(
-            new Dictionary<string, object>
-            {
-                ["PaymentId"] = paymentId
-            });
+        using var scope = _logger.BeginScope(new Dictionary<string, object>{["PaymentId"] = paymentId});
 
         // Map payment request to bank request
         var bankRequest = new BankPaymentRequest
@@ -65,9 +59,7 @@ public class PaymentService
         };
 
         // Send payment to bank
-        var bankResponse = await _bankClient.ProcessPaymentAsync(
-            bankRequest,
-            cancellationToken);
+        var bankResponse = await _bankClient.ProcessPaymentAsync(bankRequest, cancellationToken);
 
         // Map bank response to payment response
         var paymentResponse = new PostPaymentResponse
@@ -86,10 +78,7 @@ public class PaymentService
         // Persist processed payment
         _paymentsRepository.Add(paymentResponse);
 
-        _logger.LogInformation(
-            "Payment {PaymentId} processed with status {PaymentStatus}",
-            paymentResponse.Id,
-            paymentResponse.Status);
+        _logger.LogInformation("Payment {PaymentId} processed with status {PaymentStatus}", paymentResponse.Id, paymentResponse.Status);
 
         return paymentResponse;
     }
