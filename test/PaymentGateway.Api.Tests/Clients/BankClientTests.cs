@@ -8,6 +8,7 @@ using Moq.Protected;
 using PaymentGateway.Api.Clients;
 using PaymentGateway.Api.Exceptions;
 using PaymentGateway.Api.Models.Bank;
+using PaymentGateway.Api.Models.Enums;
 
 namespace PaymentGateway.Api.UnitTests.Clients;
 
@@ -166,8 +167,8 @@ public class BankClientTests : IDisposable
     [InlineData(HttpStatusCode.BadRequest)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     [InlineData(HttpStatusCode.InternalServerError)]
-    public async Task ThrowsExceptionWhenBankReturnsError(
-    HttpStatusCode statusCode)
+    public async Task ThrowsCommunicationFailureWhenBankReturnsError(
+        HttpStatusCode statusCode)
     {
         // Arrange
         var request = CreateValidBankRequest();
@@ -175,11 +176,14 @@ public class BankClientTests : IDisposable
         SetupBankResponse(statusCode, "{}");
 
         // Act
-        var exception = await Assert
-            .ThrowsAsync<BankCommunicationException>(
-                () => _bankClient.ProcessPaymentAsync(request));
+        var exception = await Assert.ThrowsAsync<BankException>(
+            () => _bankClient.ProcessPaymentAsync(request));
 
         // Assert
+        Assert.Equal(
+            BankFailureReason.CommunicationFailure,
+            exception.Reason);
+
         var innerException = Assert.IsType<HttpRequestException>(
             exception.InnerException);
 
@@ -189,20 +193,27 @@ public class BankClientTests : IDisposable
     }
 
     [Fact]
-    public async Task ThrowsExceptionWhenBankReturnsNull()
+    public async Task ThrowsInvalidResponseWhenBankReturnsNull()
     {
         // Arrange
         var request = CreateValidBankRequest();
 
         SetupBankResponse(HttpStatusCode.OK, "null");
 
-        // Act & Assert
-        await Assert.ThrowsAsync<BankCommunicationException>(
+        // Act
+        var exception = await Assert.ThrowsAsync<BankException>(
             () => _bankClient.ProcessPaymentAsync(request));
+
+        // Assert
+        Assert.Equal(
+            BankFailureReason.InvalidResponse,
+            exception.Reason);
+
+        Assert.Null(exception.InnerException);
     }
 
     [Fact]
-    public async Task ThrowsExceptionWhenBankReturnsMalformedJson()
+    public async Task ThrowsInvalidResponseWhenBankReturnsMalformedJson()
     {
         // Arrange
         var request = CreateValidBankRequest();
@@ -212,35 +223,50 @@ public class BankClientTests : IDisposable
             "Invalid JSON");
 
         // Act
-        var exception = await Assert
-            .ThrowsAsync<BankCommunicationException>(
-                () => _bankClient.ProcessPaymentAsync(request));
+        var exception = await Assert.ThrowsAsync<BankException>(
+            () => _bankClient.ProcessPaymentAsync(request));
 
         // Assert
-        Assert.IsType<JsonException>(exception.InnerException);
+        Assert.Equal(
+            BankFailureReason.InvalidResponse,
+            exception.Reason);
+
+        Assert.IsAssignableFrom<JsonException>(
+            exception.InnerException);
     }
 
     [Fact]
-    public async Task ThrowsCommunicationExceptionWhenBankIsUnreachable()
+    public async Task ThrowsCommunicationFailureWhenBankIsUnreachable()
     {
         // Arrange
         var request = CreateValidBankRequest();
+
+        var originalException = new HttpRequestException(
+            "Unable to connect to acquiring bank.");
 
         _handlerMock.Protected()
             .Setup<Task<HttpResponseMessage>>(
                 "SendAsync",
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>())
-            .ThrowsAsync(new HttpRequestException(
-                "Connection refused."));
+            .ThrowsAsync(originalException);
 
-        // Act & Assert
-        await Assert.ThrowsAsync<BankCommunicationException>(
+        // Act
+        var exception = await Assert.ThrowsAsync<BankException>(
             () => _bankClient.ProcessPaymentAsync(request));
+
+        // Assert
+        Assert.Equal(
+            BankFailureReason.CommunicationFailure,
+            exception.Reason);
+
+        Assert.Same(
+            originalException,
+            exception.InnerException);
     }
 
     [Fact]
-    public async Task ThrowsTimeoutExceptionWhenBankTimesOut()
+    public async Task ThrowsTimeoutWhenBankRequestTimesOut()
     {
         // Arrange
         var request = CreateValidBankRequest();
@@ -251,45 +277,50 @@ public class BankClientTests : IDisposable
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>())
             .ThrowsAsync(new TaskCanceledException(
-                "Request timed out."));
+                "Bank request timed out.",
+                new TimeoutException()));
 
-        // Act & Assert
-        await Assert.ThrowsAsync<BankTimeoutException>(
+        // Act
+        var exception = await Assert.ThrowsAsync<BankException>(
             () => _bankClient.ProcessPaymentAsync(request));
+
+        // Assert
+        Assert.Equal(
+            BankFailureReason.Timeout,
+            exception.Reason);
+
+        Assert.IsAssignableFrom<OperationCanceledException>(
+            exception.InnerException);
     }
 
     [Fact]
-    public async Task PreservesCallerCancellation()
+    public async Task DoesNotTranslateCallerCancellationToBankTimeout()
     {
         // Arrange
         var request = CreateValidBankRequest();
 
-        using var cancellationTokenSource =
-            new CancellationTokenSource();
+        using var cancellationSource = new CancellationTokenSource();
 
         _handlerMock.Protected()
             .Setup<Task<HttpResponseMessage>>(
                 "SendAsync",
                 ItExpr.IsAny<HttpRequestMessage>(),
                 ItExpr.IsAny<CancellationToken>())
-            .Returns(async (
+            .Returns((
                 HttpRequestMessage message,
-                CancellationToken token) =>
+                CancellationToken cancellationToken) =>
             {
-                cancellationTokenSource.Cancel();
+                cancellationSource.Cancel();
 
-                await Task.Delay(
-                    Timeout.InfiniteTimeSpan,
-                    token);
-
-                return new HttpResponseMessage();
+                return Task.FromCanceled<HttpResponseMessage>(
+                    cancellationToken);
             });
 
         // Act & Assert
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => _bankClient.ProcessPaymentAsync(
                 request,
-                cancellationTokenSource.Token));
+                cancellationSource.Token));
     }
 
     // Helper methods
@@ -331,8 +362,6 @@ public class BankClientTests : IDisposable
             Cvv = "123"
         };
     }
-
-    
 
     public void Dispose()
     {
