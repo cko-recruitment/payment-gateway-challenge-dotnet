@@ -14,28 +14,45 @@ public class PaymentService
 {
     private readonly PaymentsRepository _paymentsRepository;
     private readonly IBankClient _bankClient;
+    private readonly ILogger<PaymentService> _logger;
 
     private readonly PaymentRequestValidationHelper _validator = new();
 
     public PaymentService(
         PaymentsRepository paymentsRepository,
-        IBankClient bankClient)
+        IBankClient bankClient,
+        ILogger<PaymentService> logger)
     {
         _paymentsRepository = paymentsRepository;
         _bankClient = bankClient;
+        _logger = logger;
     }
 
     public async Task<PostPaymentResponse> ProcessPaymentAsync(
         PostPaymentRequest request,
         CancellationToken cancellationToken = default)
     {
+        _logger.LogDebug("Payment processing started");
+
         // Validate payment request
         var validationErrors = _validator.Validate(request);
 
         if (validationErrors.Count > 0)
         {
+            _logger.LogInformation(
+                "Payment rejected with {ValidationErrorCount} validation errors",
+                validationErrors.Count);
+
             throw new PaymentValidationException(validationErrors);
         }
+
+        var paymentId = Guid.NewGuid();
+
+        using var scope = _logger.BeginScope(
+            new Dictionary<string, object>
+            {
+                ["PaymentId"] = paymentId
+            });
 
         // Map payment request to bank request
         var bankRequest = new BankPaymentRequest
@@ -55,7 +72,7 @@ public class PaymentService
         // Map bank response to payment response
         var paymentResponse = new PostPaymentResponse
         {
-            Id = Guid.NewGuid(),
+            Id = paymentId,
             Status = bankResponse.Authorized
                 ? PaymentStatus.Authorized
                 : PaymentStatus.Declined,
@@ -68,6 +85,11 @@ public class PaymentService
 
         // Persist processed payment
         _paymentsRepository.Add(paymentResponse);
+
+        _logger.LogInformation(
+            "Payment {PaymentId} processed with status {PaymentStatus}",
+            paymentResponse.Id,
+            paymentResponse.Status);
 
         return paymentResponse;
     }

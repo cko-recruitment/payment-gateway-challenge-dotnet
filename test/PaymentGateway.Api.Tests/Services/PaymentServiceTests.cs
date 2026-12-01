@@ -1,19 +1,13 @@
-﻿using System.Timers;
+﻿using Microsoft.Extensions.Logging.Abstractions;
 
 using Moq;
 
-using PaymentGateway.Api.Clients;
 using PaymentGateway.Api.Clients.Interfaces;
 using PaymentGateway.Api.Exceptions;
 using PaymentGateway.Api.Models.Bank;
 using PaymentGateway.Api.Models.Enums;
 using PaymentGateway.Api.Models.Requests;
-using PaymentGateway.Api.Models.Responses;
 using PaymentGateway.Api.Services;
-
-using Xunit;
-
-using static PaymentGateway.Api.Validation.PaymentRequestValidationHelper;
 
 namespace PaymentGateway.Api.UnitTests.Services;
 
@@ -29,8 +23,9 @@ public class PaymentServiceTests
         _paymentsRepository = new PaymentsRepository();
 
         _paymentService = new PaymentService(
-            _paymentsRepository,
-            _bankClientMock.Object);
+     _paymentsRepository,
+     _bankClientMock.Object,
+     NullLogger<PaymentService>.Instance);
     }
 
     [Fact]
