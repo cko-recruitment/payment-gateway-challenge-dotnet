@@ -18,10 +18,12 @@ using PaymentGateway.Api.Models.Responses;
 
 using Xunit;
 
-namespace PaymentGateway.Api.Tests.Integration;
+namespace PaymentGateway.Api.ComponentTests;
 
 public class PaymentLifecycleTests : IDisposable
 {
+    #region Setup
+
     private readonly Mock<IBankClient> _bankClientMock;
     private readonly WebApplicationFactory<PaymentsController> _factory;
     private readonly HttpClient _client;
@@ -42,12 +44,14 @@ public class PaymentLifecycleTests : IDisposable
         _client = _factory.CreateClient();
     }
 
+    #endregion
+
+    #region Payment Processing Tests
+
     [Theory]
     [InlineData(true, PaymentStatus.Authorized)]
     [InlineData(false, PaymentStatus.Declined)]
-    public async Task CanSubmitAndRetrievePayment(
-        bool authorized,
-        PaymentStatus expectedStatus)
+    public async Task CanSubmitAndRetrievePayment(bool authorized, PaymentStatus expectedStatus)
     {
         // Arrange
         var request = CreateValidPaymentRequest();
@@ -81,12 +85,9 @@ public class PaymentLifecycleTests : IDisposable
             $"/api/Payments/{payment.Id}");
 
         // Assert - Payment was persisted correctly
-        Assert.Equal(
-            HttpStatusCode.OK,
-            getResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
 
-        var retrievedPayment = await getResponse.Content
-            .ReadFromJsonAsync<PostPaymentResponse>();
+        var retrievedPayment = await getResponse.Content.ReadFromJsonAsync<PostPaymentResponse>();
 
         Assert.NotNull(retrievedPayment);
         Assert.Equal(payment.Id, retrievedPayment.Id);
@@ -95,9 +96,7 @@ public class PaymentLifecycleTests : IDisposable
         Assert.Equal(payment.Currency, retrievedPayment.Currency);
         Assert.Equal(payment.ExpiryMonth, retrievedPayment.ExpiryMonth);
         Assert.Equal(payment.ExpiryYear, retrievedPayment.ExpiryYear);
-        Assert.Equal(
-            payment.CardNumberLastFour,
-            retrievedPayment.CardNumberLastFour);
+        Assert.Equal(payment.CardNumberLastFour, retrievedPayment.CardNumberLastFour);
 
         // Retrieving a payment must not contact the bank again
         _bankClientMock.Verify(
@@ -106,6 +105,10 @@ public class PaymentLifecycleTests : IDisposable
                 It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    #endregion
+
+    #region Payment Validation Tests
 
     [Fact]
     public async Task RejectsInvalidPaymentWithoutContactingBank()
@@ -121,12 +124,9 @@ public class PaymentLifecycleTests : IDisposable
             request);
 
         // Assert
-        Assert.Equal(
-            HttpStatusCode.BadRequest,
-            response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
-        var payment = await response.Content
-            .ReadFromJsonAsync<RejectedPaymentResponse>();
+        var payment = await response.Content.ReadFromJsonAsync<RejectedPaymentResponse>();
 
         Assert.NotNull(payment);
         Assert.Equal(PaymentStatus.Rejected, payment.Status);
@@ -138,11 +138,31 @@ public class PaymentLifecycleTests : IDisposable
         _bankClientMock.VerifyNoOtherCalls();
     }
 
+    #endregion
+
+    #region Payment Retrieval Tests
+
+    [Fact]
+    public async Task Returns404WhenPaymentDoesNotExist()
+    {
+        // Act
+        var response = await _client.GetAsync(
+            $"/api/Payments/{Guid.NewGuid()}");
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        _bankClientMock.VerifyNoOtherCalls();
+    }
+
+    #endregion
+
+    #region Bank Failure Tests
+
     [Theory]
     [InlineData(BankFailureReason.CommunicationFailure)]
     [InlineData(BankFailureReason.InvalidResponse)]
-    public async Task Returns502WhenBankCommunicationFails(
-        BankFailureReason failureReason)
+    public async Task Returns502WhenBankFails(BankFailureReason failureReason)
     {
         // Arrange
         var request = CreateValidPaymentRequest();
@@ -156,9 +176,7 @@ public class PaymentLifecycleTests : IDisposable
                 "Bank communication failed."));
 
         // Act
-        var response = await _client.PostAsJsonAsync(
-            "/api/Payments",
-            request);
+        var response = await _client.PostAsJsonAsync("/api/Payments", request);
 
         // Assert
         Assert.Equal(
@@ -198,12 +216,9 @@ public class PaymentLifecycleTests : IDisposable
             request);
 
         // Assert
-        Assert.Equal(
-            HttpStatusCode.GatewayTimeout,
-            response.StatusCode);
+        Assert.Equal(HttpStatusCode.GatewayTimeout, response.StatusCode);
 
-        var problem = await response.Content
-            .ReadFromJsonAsync<ProblemDetails>();
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
 
         Assert.NotNull(problem);
         Assert.Equal(504, problem.Status);
@@ -215,20 +230,9 @@ public class PaymentLifecycleTests : IDisposable
             Times.Once);
     }
 
-    [Fact]
-    public async Task Returns404WhenPaymentDoesNotExist()
-    {
-        // Act
-        var response = await _client.GetAsync(
-            $"/api/Payments/{Guid.NewGuid()}");
+    #endregion
 
-        // Assert
-        Assert.Equal(
-            HttpStatusCode.NotFound,
-            response.StatusCode);
-
-        _bankClientMock.VerifyNoOtherCalls();
-    }
+    #region Helpers and Cleanup
 
     private void SetupBankResponse(bool authorized)
     {
@@ -263,4 +267,6 @@ public class PaymentLifecycleTests : IDisposable
         _client.Dispose();
         _factory.Dispose();
     }
+
+    #endregion
 }
