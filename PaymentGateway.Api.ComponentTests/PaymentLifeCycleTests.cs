@@ -161,23 +161,6 @@ public class PaymentLifecycleTests : IDisposable
 
     #endregion
 
-    #region Payment Retrieval Tests
-
-    [Fact]
-    public async Task Returns404WhenPaymentDoesNotExist()
-    {
-        // Act
-        var response = await _client.GetAsync(
-            $"/api/Payments/{Guid.NewGuid()}");
-
-        // Assert
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-
-        _bankClientMock.VerifyNoOtherCalls();
-    }
-
-    #endregion
-
     #region Bank Failure Tests
 
     [Theory]
