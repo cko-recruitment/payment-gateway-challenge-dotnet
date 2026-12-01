@@ -62,6 +62,64 @@ dotnet test PaymentGateway.sln
 
 The automated tests do not require the bank simulator to be running.
 
+## Solution Architecture
+
+The application uses a layered architecture with clearly separated responsibilities.
+
+```mermaid
+flowchart TD
+    Merchant["Merchant"]
+
+    subgraph Gateway["Payment Gateway - ASP.NET Core .NET 8"]
+        Controller["PaymentsController"]
+        Service["PaymentService"]
+        Validator["PaymentRequestValidationHelper"]
+        Interface["IBankClient"]
+        Client["BankClient"]
+        Repository["PaymentsRepository"]
+        Store[("ConcurrentDictionary")]
+        Config["BankSettings / Options"]
+        Logging["Structured Logging"]
+
+        Controller -->|Process payment| Service
+        Controller -->|Retrieve payment| Repository
+        Service -->|Validate| Validator
+        Service -->|Submit payment| Interface
+        Interface -.->|Implemented by| Client
+        Service -->|Persist outcome| Repository
+        Repository --> Store
+        Config -.-> Client
+        Service -.-> Logging
+        Client -.-> Logging
+    end
+
+    Bank["Acquiring Bank Simulator"]
+
+    Merchant <-->|HTTP / JSON| Controller
+    Client <-->|HTTP / JSON| Bank
+
+    classDef external fill:#fff7ed,stroke:#d97706,color:#92400e
+    classDef application fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
+    classDef component fill:#f0fdfa,stroke:#0d9488,color:#134e4a
+    classDef infrastructure fill:#f8fafc,stroke:#64748b,color:#334155
+
+    class Merchant,Bank external
+    class Controller,Service application
+    class Validator,Interface,Client,Repository,Store component
+    class Config,Logging infrastructure
+```
+
+| Component | Responsibility |
+|-----------|----------------|
+| PaymentsController | HTTP endpoints and exception-to-response mapping |
+| PaymentService | Payment processing and orchestration |
+| PaymentRequestValidationHelper | Payment-specific validation rules |
+| IBankClient / BankClient | External bank communication and response validation |
+| PaymentsRepository | Thread-safe payment storage and retrieval |
+| BankSettings | Strongly typed acquiring bank configuration |
+
+Abstractions have been introduced where they provide meaningful separation or testability, rather than implementing additional architectural patterns unnecessarily.
+
 ## API Specification
 
 | Method | Endpoint | Description |
@@ -158,64 +216,6 @@ The supplied simulator determines its response using the final digit of the card
 | 0 | Service unavailable | 502 |
 
 Only synthetic card details should be used when testing the application.
-
-## Solution Architecture
-
-The application uses a layered architecture with clearly separated responsibilities.
-
-```mermaid
-flowchart TD
-    Merchant["Merchant"]
-
-    subgraph Gateway["Payment Gateway - ASP.NET Core .NET 8"]
-        Controller["PaymentsController"]
-        Service["PaymentService"]
-        Validator["PaymentRequestValidationHelper"]
-        Interface["IBankClient"]
-        Client["BankClient"]
-        Repository["PaymentsRepository"]
-        Store[("ConcurrentDictionary")]
-        Config["BankSettings / Options"]
-        Logging["Structured Logging"]
-
-        Controller -->|Process payment| Service
-        Controller -->|Retrieve payment| Repository
-        Service -->|Validate| Validator
-        Service -->|Submit payment| Interface
-        Interface -.->|Implemented by| Client
-        Service -->|Persist outcome| Repository
-        Repository --> Store
-        Config -.-> Client
-        Service -.-> Logging
-        Client -.-> Logging
-    end
-
-    Bank["Acquiring Bank Simulator"]
-
-    Merchant <-->|HTTP / JSON| Controller
-    Client <-->|HTTP / JSON| Bank
-
-    classDef external fill:#fff7ed,stroke:#d97706,color:#92400e
-    classDef application fill:#eff6ff,stroke:#2563eb,color:#1e3a8a
-    classDef component fill:#f0fdfa,stroke:#0d9488,color:#134e4a
-    classDef infrastructure fill:#f8fafc,stroke:#64748b,color:#334155
-
-    class Merchant,Bank external
-    class Controller,Service application
-    class Validator,Interface,Client,Repository,Store component
-    class Config,Logging infrastructure
-```
-
-| Component | Responsibility |
-|-----------|----------------|
-| PaymentsController | HTTP endpoints and exception-to-response mapping |
-| PaymentService | Payment processing and orchestration |
-| PaymentRequestValidationHelper | Payment-specific validation rules |
-| IBankClient / BankClient | External bank communication and response validation |
-| PaymentsRepository | Thread-safe payment storage and retrieval |
-| BankSettings | Strongly typed acquiring bank configuration |
-
-Abstractions have been introduced where they provide meaningful separation or testability, rather than implementing additional architectural patterns unnecessarily.
 
 ### Payment Processing Flow
 
