@@ -15,18 +15,14 @@ public class PaymentsController : Controller
     private readonly PaymentsRepository _paymentsRepository;
     private readonly PaymentService _paymentService;
 
-    public PaymentsController(
-        PaymentsRepository paymentsRepository,
-        PaymentService paymentService)
+    public PaymentsController(PaymentsRepository paymentsRepository, PaymentService paymentService)
     {
         _paymentsRepository = paymentsRepository;
         _paymentService = paymentService;
     }
 
     [HttpGet("{id:guid}")]
-    [ProducesResponseType(
-        typeof(PostPaymentResponse),
-        StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(PostPaymentResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult<PostPaymentResponse> GetPayment(Guid id)
     {
@@ -41,27 +37,17 @@ public class PaymentsController : Controller
     }
 
     [HttpPost]
-    [ProducesResponseType(
-        typeof(PostPaymentResponse),
-        StatusCodes.Status200OK)]
-    [ProducesResponseType(
-        typeof(RejectedPaymentResponse),
-        StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(
-        typeof(ProblemDetails),
-        StatusCodes.Status502BadGateway)]
-    [ProducesResponseType(
-        typeof(ProblemDetails),
-        StatusCodes.Status504GatewayTimeout)]
+    [ProducesResponseType(typeof(PostPaymentResponse),StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(RejectedPaymentResponse),StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status504GatewayTimeout)]
     public async Task<ActionResult<PostPaymentResponse>> PostPaymentAsync(
         [FromBody] PostPaymentRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            var payment = await _paymentService.ProcessPaymentAsync(
-                request,
-                cancellationToken);
+            var payment = await _paymentService.ProcessPaymentAsync(request, cancellationToken);
 
             return Ok(payment);
         }
