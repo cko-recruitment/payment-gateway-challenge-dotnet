@@ -363,6 +363,84 @@ public class BankClientTests : IDisposable
         };
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"authorization_code": "123456"}""")]
+    [InlineData("""{"authorized": null}""")]
+    [InlineData("""{"authorized": "true"}""")]
+    [InlineData("""{"authorized": 1}""")]
+    public async Task ThrowsInvalidResponseWhenAuthorizedIsInvalid(
+    string responseBody)
+    {
+        // Arrange
+        var request = CreateValidBankRequest();
+
+        SetupBankResponse(
+            HttpStatusCode.OK,
+            responseBody);
+
+        // Act
+        var exception = await Assert.ThrowsAsync<BankException>(
+            () => _bankClient.ProcessPaymentAsync(request));
+
+        // Assert
+        Assert.Equal(
+            BankFailureReason.InvalidResponse,
+            exception.Reason);
+
+        Assert.IsAssignableFrom<JsonException>(
+            exception.InnerException);
+    }
+
+    [Theory]
+    [InlineData("""{"authorized": true}""")]
+    [InlineData("""{"authorized": true, "authorization_code": null}""")]
+    [InlineData("""{"authorized": true, "authorization_code": ""}""")]
+    [InlineData("""{"authorized": true, "authorization_code": " "}""")]
+    public async Task ThrowsInvalidResponseWhenAuthorizationCodeIsMissing(
+    string responseBody)
+    {
+        // Arrange
+        var request = CreateValidBankRequest();
+
+        SetupBankResponse(
+            HttpStatusCode.OK,
+            responseBody);
+
+        // Act
+        var exception = await Assert.ThrowsAsync<BankException>(
+            () => _bankClient.ProcessPaymentAsync(request));
+
+        // Assert
+        Assert.Equal(
+            BankFailureReason.InvalidResponse,
+            exception.Reason);
+    }
+
+    [Fact]
+    public async Task AcceptsAdditionalBankResponseProperties()
+    {
+        // Arrange
+        var request = CreateValidBankRequest();
+
+        SetupBankResponse(
+            HttpStatusCode.OK,
+            """
+        {
+            "authorized": true,
+            "authorization_code": "123456",
+            "additional_property": "example"
+        }
+        """);
+
+        // Act
+        var response = await _bankClient.ProcessPaymentAsync(request);
+
+        // Assert
+        Assert.True(response.Authorized);
+        Assert.Equal("123456", response.AuthorizationCode);
+    }
+
     public void Dispose()
     {
         _httpClient.Dispose();

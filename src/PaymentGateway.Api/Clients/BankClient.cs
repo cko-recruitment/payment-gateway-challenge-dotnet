@@ -30,12 +30,16 @@ public class BankClient : IBankClient
 
             response.EnsureSuccessStatusCode();
 
-            return await response.Content
+            var bankResponse = await response.Content
                 .ReadFromJsonAsync<BankPaymentResponse>(
                     cancellationToken: cancellationToken)
                 ?? throw new BankException(
                     BankFailureReason.InvalidResponse,
                     "Acquiring bank returned an empty response.");
+
+            ValidateBankResponse(bankResponse);
+
+            return bankResponse;
         }
         catch (OperationCanceledException exception)
             when (!cancellationToken.IsCancellationRequested)
@@ -58,6 +62,18 @@ public class BankClient : IBankClient
                 BankFailureReason.InvalidResponse,
                 "Acquiring bank returned an invalid response.",
                 exception);
+        }
+    }
+
+    private static void ValidateBankResponse(
+        BankPaymentResponse response)
+    {
+        if (response.Authorized &&
+            string.IsNullOrWhiteSpace(response.AuthorizationCode))
+        {
+            throw new BankException(
+                BankFailureReason.InvalidResponse,
+                "Authorised bank response is missing an authorization code.");
         }
     }
 }
