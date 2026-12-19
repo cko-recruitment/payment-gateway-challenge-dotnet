@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   bank_simulator:
     container_name: bank_simulator
@@ -12,4 +10,15 @@ services:
       - type: bind
         source: ./imposters
         target: /imposters
-      
+
+  payment_gateway:
+    container_name: payment_gateway
+    build:
+      context: ./src/PaymentGateway.Api
+    ports:
+      - "5000:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development # enables Swagger UI at http://localhost:5000/swagger
+      Bank__BaseUrl: http://bank_simulator:8080
+    depends_on:
+      - bank_simulator
