@@ -1,10 +1,20 @@
 # Payment Gateway (.NET)
 
+[![CI](https://github.com/xiaoliangvv/payment-gateway-challenge-dotnet/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoliangvv/payment-gateway-challenge-dotnet/actions/workflows/ci.yml)
+
 ASP.NET Core 8 Web API implementation for the Checkout.com Payment Gateway challenge.
+
+- [Running Locally](#running-locally)
+- [API Overview](#api-overview)
+- [Configuration & Observability](#configuration--observability)
+- [Architecture](#architecture)
+- [Testing Strategy](#testing-strategy)
+- [Key Design Decisions & Assumptions](#key-design-decisions--assumptions)
+- [Future Improvements](#future-improvements)
 
 ## Running Locally
 
-### Option A: Run everything with Docker Compose
+### Option A: Run everything with Docker Compose (Recommended)
 
 ```bash
 docker compose up -d --build
@@ -21,63 +31,47 @@ The API is available at `http://localhost:5067` (Swagger UI at `http://localhost
    ```bash
    dotnet run --project src/PaymentGateway.Api
    ```
-   Swagger UI is available at `https://localhost:7092/swagger` (or `http://localhost:5067/swagger`).
+   Swagger UI is available at `https://localhost:7092/swagger` (`http://localhost:5067` redirects to HTTPS locally).
 
-### Running Automated Tests
+## API Overview
 
-```bash
-# Unit & in-process integration tests (no Docker required)
-dotnet test --filter "Category!=E2E"
+| Endpoint | Responses | Description |
+| --- | --- | --- |
+| `POST /api/Payments` | `200`, `400`, `502` | Validates the request, calls the acquiring bank simulator, persists masked payment details, and returns the result (`Authorized` / `Declined` / `Rejected`). |
+| `GET /api/Payments/{id}` | `200`, `404` | Retrieves a previously processed payment by its GUID (masked card last 4 digits). |
+| `GET /health` | `200` | Liveness/readiness health check (`Healthy`). |
 
-# End-to-end tests against a live running API + bank simulator (default: http://localhost:5067, override via PaymentGateway__BaseUrl)
-dotnet test --filter "Category=E2E"
-```
+See **[Full API Reference (`docs/api.md`)](docs/api.md)** for request/response schemas, JSON examples, the complete `ValidationErrorCodes` table, and `curl` commands.
 
-## API Endpoints
+## Configuration & Observability
 
-- `POST /api/Payments` — Validates the payment request, forwards valid requests to the acquiring bank simulator, stores authorized/declined payments, and returns the payment summary.
-  - `200 OK`: Payment processed (`Authorized` or `Declined`).
-  - `400 Bad Request`: Validation failed (`Rejected` with error list; bank is not called and payment is not stored).
-  - `502 Bad Gateway`: Acquiring bank simulator returned `503`, invalid payload, or was unreachable (`ProblemDetails`).
-- `GET /api/Payments/{id}` — Retrieves a previously processed payment by its GUID (`200 OK` or `404 Not Found`).
-- `GET /health` — Health check endpoint returning `200 OK` (`Healthy`) for liveness/readiness probes.
+### Configuration (`BankSimulatorOptions`)
 
-### Sample Requests (`curl`)
+Bound from the `BankSimulator` section in `appsettings.json` (overridable via environment variables) and validated fail-fast at startup (`ValidateDataAnnotations()` + absolute HTTP/HTTPS URI check + `ValidateOnStart()`):
 
-```bash
-# 1. Authorized (odd last digit)
-curl -k -X POST https://localhost:7092/api/Payments \
-  -H "Content-Type: application/json" \
-  -d '{"cardNumber":"2222405343248877","expiryMonth":12,"expiryYear":2028,"currency":"GBP","amount":1050,"cvv":"123"}'
+| Key | Environment Variable | Default | Validation |
+| --- | --- | --- | --- |
+| `BankSimulator:BaseUrl` | `BankSimulator__BaseUrl` | `http://localhost:8080/` | Required; valid absolute `http`/`https` URI. |
+| `BankSimulator:TimeoutSeconds` | `BankSimulator__TimeoutSeconds` | `10` | Integer in range `1`–`300`. |
 
-# 2. Declined (even non-zero last digit)
-curl -k -X POST https://localhost:7092/api/Payments \
-  -H "Content-Type: application/json" \
-  -d '{"cardNumber":"2222405343248878","expiryMonth":12,"expiryYear":2028,"currency":"USD","amount":500,"cvv":"123"}'
+### Observability
 
-# 3. Rejected (validation error -> 400)
-curl -k -X POST https://localhost:7092/api/Payments \
-  -H "Content-Type: application/json" \
-  -d '{"cardNumber":"123","expiryMonth":13,"expiryYear":2020,"currency":"JPY","amount":0,"cvv":"1"}'
-
-# 4. Bank unavailable (last digit 0 -> 502)
-curl -k -X POST https://localhost:7092/api/Payments \
-  -H "Content-Type: application/json" \
-  -d '{"cardNumber":"2222405343248870","expiryMonth":12,"expiryYear":2028,"currency":"EUR","amount":100,"cvv":"123"}'
-
-# 5. Retrieve payment by ID
-curl -k https://localhost:7092/api/Payments/<payment-id>
-```
+- **Health checks**: `GET /health` via ASP.NET Core `AddHealthChecks()`.
+- **Correlation ID**: `CorrelationIdMiddleware` propagates or generates `X-Correlation-Id` in response headers and attaches it to structured log scopes (`Logging:Console:IncludeScopes: true`).
+- **Structured logging (PCI-safe)**: Logs payment outcomes, validation rejection counts, `404` lookups, and acquiring bank HTTP status/latency (`Stopwatch`) without ever logging full card numbers or CVVs.
+- **Metrics**: Native .NET 8 `System.Diagnostics.Metrics.Meter` (`PaymentGateway.Api`) via `PaymentMetrics`:
+  - `payments.processed` (Counter, tagged by `outcome`: `authorized`, `declined`, `rejected`, `bank_unavailable`)
+  - `bank.request.duration` (Histogram in `ms`, tagged by `result`: `success`, `http_error`, `timeout`, `network_error`, `invalid_response`)
 
 ## Architecture
 
 - `Controllers/PaymentsController.cs` — HTTP routing, status code mapping, and DTO responses.
 - `Services/PaymentService.cs` — Orchestrates validation, bank calls, and repository persistence.
-- `Validation/PaymentValidator.cs` — Validates card number, expiry month/year (via injected `TimeProvider`), currency, amount, and CVV.
-- `Clients/IBankClient.cs`, `Clients/BankSimulatorClient.cs` & `Clients/BankSimulatorOptions.cs` — Acquiring bank abstraction, typed `HttpClient` implementation communicating with `POST /payments` on the Mountebank bank simulator, and strongly-typed options (`BankSimulator:BaseUrl`, `BankSimulator:TimeoutSeconds`) validated on startup (`ValidateOnStart`).
+- `Validation/PaymentValidator.cs` & `Validation/ValidationErrorCodes.cs` — Validates card number, expiry month/year (via injected `TimeProvider`), currency, amount, and CVV, returning structured `ValidationError(Field, Code, Message)` items.
+- `Clients/IBankClient.cs`, `Clients/BankSimulatorClient.cs` & `Clients/BankSimulatorOptions.cs` — Acquiring bank abstraction, typed `HttpClient` communicating with `POST /payments` on the Mountebank bank simulator, and startup-validated options.
 - `Repositories/PaymentsRepository.cs` — Thread-safe in-memory `ConcurrentDictionary<Guid, Payment>` repository.
-- `Middleware/CorrelationIdMiddleware.cs` — Propagates or generates `X-Correlation-Id` across response headers and structured log scopes.
-- `Observability/PaymentMetrics.cs` — Native .NET 8 `System.Diagnostics.Metrics.Meter` instruments (`payments.processed` counter and `bank.request.duration` histogram).
+- `Middleware/CorrelationIdMiddleware.cs` — Propagates or generates `X-Correlation-Id` across response headers and log scopes.
+- `Observability/PaymentMetrics.cs` — Native .NET 8 `Meter` instruments for payment outcomes and bank latency.
 
 ### C4 Container View
 
@@ -87,16 +81,13 @@ C4Container
 
     Person(merchant, "Merchant / Swagger UI", "Calls payment APIs")
 
-    System_Boundary(pg, "Payment Gateway System") {
-        Container(api, "PaymentGateway.Api", "ASP.NET Core 8 Web API", "Exposes POST/GET /api/Payments endpoints, validates requests, and orchestrates payment flow")
+    System_Boundary(pg, "Payment Gateway System (Docker Compose)") {
+        Container(api, "PaymentGateway.Api", "ASP.NET Core 8 Web API (Docker :8080 -> :5067)", "Exposes POST/GET /api/Payments & /health, validates requests, and orchestrates payment flow")
         ContainerDb(store, "In-Memory Payment Store", "ConcurrentDictionary", "Test double repository storing masked Payment records in process memory")
+        Container(bank, "Bank Simulator", "Mountebank (Docker :8080)", "Simulates acquiring bank POST /payments responses")
     }
 
-    System_Boundary(sim, "Local Docker Environment") {
-        Container(bank, "Bank Simulator", "Mountebank :8080", "Simulates acquiring bank POST /payments responses")
-    }
-
-    Rel(merchant, api, "POST /api/Payments, GET /api/Payments/{id}", "HTTPS / JSON")
+    Rel(merchant, api, "POST /api/Payments, GET /api/Payments/{id}", "HTTP/HTTPS / JSON")
     Rel(api, store, "Reads & writes masked Payment records", "In-Process")
     Rel(api, bank, "POST /payments", "HTTP / JSON (snake_case)")
 ```
@@ -119,13 +110,23 @@ C4Component
 
     System_Ext(bank, "Bank Simulator", "Mountebank :8080")
 
-    Rel(merchant, controller, "Calls API", "HTTPS / JSON")
+    Rel(merchant, controller, "Calls API", "HTTP/HTTPS / JSON")
     Rel(controller, service, "Delegates business logic")
     Rel(service, validator, "1. Validates request")
     Rel(service, bankClient, "2. Requests authorization")
     Rel(bankClient, bank, "POST /payments", "HTTP / JSON")
     Rel(service, repo, "3. Saves & queries Payment")
 ```
+
+## Testing Strategy
+
+| Layer | Scope | Requires Docker? | Command |
+| --- | --- | --- | --- |
+| **Unit Tests** | `PaymentValidator` (with `FakeTimeProvider`), `PaymentService`, `BankSimulatorClient` (HTTP errors, timeouts, caller cancellation, metrics), `PaymentsRepository` (thread safety). | No | `dotnet test --filter "Category!=E2E"` |
+| **In-Process Integration** | Full ASP.NET Core pipeline via `WebApplicationFactory` (routing, strict JSON, structured error codes, PCI masking, `/health`, `X-Correlation-Id`, metrics, fail-fast options validation). | No | `dotnet test --filter "Category!=E2E"` |
+| **Live E2E Tests** | Real HTTP calls against running API + Mountebank bank simulator (`Authorized`, `Declined`, `Rejected`, `502 Bad Gateway`). Override URL via `PaymentGateway__BaseUrl`. | Yes | `dotnet test --filter "Category=E2E"` |
+
+GitHub Actions CI (`.github/workflows/ci.yml`) automatically runs restore, Release build, all non-E2E tests, and `docker build` on every push and pull request.
 
 ## Key Design Decisions & Assumptions
 
